@@ -218,6 +218,27 @@ final class ChatHub {
         sendToGroup(group, "GMSG " + group.id + " " + client.name() + " " + encryptedText);
     }
 
+    // ---------- Typing ----------
+
+    /** Passes "someone is typing" on to the other people in the conversation, never back to the typer. */
+    synchronized void typing(ClientConnection client, String conversation) {
+        String me = client.name();
+        String target = conversation.substring(1);
+        if (conversation.startsWith("@")) {
+            if (Protocol.isName(target) && !target.equalsIgnoreCase(me)) {
+                sendTo(target, "TYPING @" + me + " " + me); // they see it in their chat with me
+            }
+        } else if (conversation.startsWith("#")) {
+            Group group = GroupCode.isValidId(target) ? store.group(target) : null;
+            if (group != null && group.members.containsKey(me)) {
+                String line = "TYPING #" + group.id + " " + me;
+                group.members.keySet().stream()
+                        .filter(member -> !member.equalsIgnoreCase(me))
+                        .forEach(member -> sendTo(member, line));
+            }
+        }
+    }
+
     synchronized void disconnectAll() {
         online.values().forEach(sessions -> sessions.forEach(ClientConnection::disconnect));
     }

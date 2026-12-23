@@ -36,6 +36,8 @@ final class LoginScreen extends JPanel {
     private final Submit action;
     private boolean creating;
 
+
+    
     LoginScreen(Submit action) {
         super(new GridBagLayout());
         this.action = action;

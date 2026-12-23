@@ -46,6 +46,7 @@ class ChatServerTest {
         public void onKey(String name, boolean found) { events.add((found ? "key " : "no key ") + name); }
         public void onMessage(String conversation, String sender, String text) { events.add(conversation + " " + sender + ": " + text); }
         public void onUnreadable(String conversation, String sender) { events.add(conversation + " unreadable from " + sender); }
+        public void onTyping(String conversation, String name) { events.add("typing " + conversation + " " + name); }
         public void onNote(String conversation, String text) { events.add(conversation + " note: " + text); }
         public void onError(String text) { events.add("error: " + text); }
         public void onDisconnected() { events.add("disconnected"); }
@@ -203,6 +204,29 @@ class ChatServerTest {
         try (ChatClient abou = login("abou", PASSWORD)) { // groups are remembered
             abou.start(later);
             later.waitFor("group Study group");
+        }
+    }
+
+    @Test
+    void typingOnlyReachesTheRightPeople() throws Exception {
+        Recorder a = new Recorder(), s = new Recorder(), e = new Recorder();
+        try (ChatClient abou = register("abou", a); ChatClient sam = register("sam", s);
+             ChatClient eve = register("eve", e)) {
+            abou.sendTyping("@sam");
+            s.waitFor("typing @abou abou");
+
+            abou.createGroup("Study group");
+            a.waitFor("group Study group");
+            String id = a.lastGroupId;
+            sam.joinGroup(a.lastInviteCode);
+            s.waitFor("group Study group");
+            sam.sendTyping("#" + id);
+            a.waitFor("typing #" + id + " sam");
+
+            eve.requestKey("abou"); // anything sent to eve would arrive before this answer
+            e.waitFor("key abou");
+            e.neverGot("typing");
+            s.neverGot("typing #" + id + " sam"); // you don't see your own typing
         }
     }
 

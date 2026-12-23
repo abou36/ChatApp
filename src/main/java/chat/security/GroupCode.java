@@ -86,4 +86,5 @@ public record GroupCode(String id, String secret) {
         }
         return text.toString();
     }
+    
 }

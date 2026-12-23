@@ -15,6 +15,8 @@ import javax.swing.JTextField;
 import javax.swing.JTextPane;
 import javax.swing.ListSelectionModel;
 import javax.swing.border.EmptyBorder;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultStyledDocument;
 import javax.swing.text.SimpleAttributeSet;
@@ -38,6 +40,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 /** The main screen: your chats on the left, the open conversation on the right. */
@@ -50,7 +53,9 @@ final class ChatScreen extends JPanel {
         void createGroup(String name);
         void joinGroup(String code);
         void leaveGroup(String groupId);
+        void typing(String conversation);
         String safetyCode(String name);
+
     }
 
     /** One chat in the list: a group ("#id") or a private chat ("@name"). */
@@ -79,6 +84,8 @@ final class ChatScreen extends JPanel {
     }
 
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
+    private static final long SEND_TYPING_EVERY_MS = 3000; // how often we tell others we're still typing
+    private static final long SHOW_TYPING_FOR_MS = 4000;  // how long "is typing" stays without a new signal
 
     private final Actions actions;
     private final Map<String, Conversation> conversations = new HashMap<>(); // key: id in lowercase
@@ -91,6 +98,11 @@ final class ChatScreen extends JPanel {
     private final JLabel titleLabel = Theme.plain(" ", Theme.TEXT);
     private final JLabel subtitleLabel = Theme.plain(" ", Theme.MUTED);
     private final JLabel codeLabel = Theme.plain(" ", Theme.MUTED);
+    private final JLabel typingLabel = Theme.plain(" ", Theme.MUTED);
+    // conversation (lowercase) -> who is typing there -> when we last heard from them
+    private final Map<String, Map<String, Long>> typing = new HashMap<>();
+    private String lastTypingConversation;
+    private long lastTypingSent;
     final JButton privateButton = Theme.secondaryButton("+ Private chat");
     final JButton groupButton = Theme.secondaryButton("+ New group");
     final JButton joinButton = Theme.secondaryButton("Join with code");
@@ -112,6 +124,8 @@ final class ChatScreen extends JPanel {
         add(sidebar(), BorderLayout.WEST);
         add(main, BorderLayout.CENTER);
         open(null);
+        // Every second, hide "is typing" for anyone who went quiet.
+        new javax.swing.Timer(1000, e -> updateTyping()).start();
     }
 
     // ---------- Layout ----------
@@ -188,13 +202,31 @@ final class ChatScreen extends JPanel {
     }
 
     private JPanel messageBar() {
-        JPanel bar = new JPanel(new BorderLayout(8, 0));
+        JPanel bar = new JPanel(new BorderLayout(8, 6));
         bar.setBackground(Theme.PANEL);
         bar.setBorder(new EmptyBorder(10, 10, 10, 10));
+        typingLabel.setFont(Theme.SMALL.deriveFont(Font.ITALIC));
+        bar.add(typingLabel, BorderLayout.NORTH);
         bar.add(messageField, BorderLayout.CENTER);
         bar.add(sendButton, BorderLayout.EAST);
         sendButton.addActionListener(e -> submit());
         messageField.addActionListener(e -> submit());
+        messageField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                userTyped();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                // deleting text doesn't count as typing
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                // style changes, not used by a plain text field
+            }
+        });
         return bar;
     }
 
@@ -271,6 +303,20 @@ final class ChatScreen extends JPanel {
         String text = messageField.getText().trim();
         if (current != null && !text.isEmpty() && sendButton.isEnabled() && actions.send(current.id, text)) {
             messageField.setText("");
+            lastTypingSent = 0; // so the next message you start typing is announced right away
+        }
+    }
+
+    /** Called on every key. Only tells the others once every few seconds, not on every letter. */
+    private void userTyped() {
+        if (current == null || !connected || messageField.getText().isBlank()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (!current.id.equals(lastTypingConversation) || now - lastTypingSent >= SEND_TYPING_EVERY_MS) {
+            lastTypingConversation = current.id;
+            lastTypingSent = now;
+            actions.typing(current.id);
         }
     }
 
@@ -293,12 +339,14 @@ final class ChatScreen extends JPanel {
         }
         if (openIt) {
             open(c);
+
         }
     }
 
     void removeGroup(String groupId) {
         Conversation c = conversations.remove(key("#" + groupId));
         if (c != null) {
+            typing.remove(key(c.id));
             chatList.removeElement(c);
             if (c == current) {
                 open(chatList.isEmpty() ? null : chatList.get(0));
@@ -333,10 +381,23 @@ final class ChatScreen extends JPanel {
             return;
         }
         boolean mine = sender.equalsIgnoreCase(myName);
+        stoppedTyping(c, sender); // their message arrived, so they're done typing
         append(c, LocalTime.now().format(TIME) + "  ", Theme.MUTED, false);
         append(c, sender + "  ", mine ? Theme.ACCENT : Theme.nameColor(sender), true);
         append(c, text + "\n", Theme.TEXT, false);
         arrived(c, true);
+    }
+
+    void showTyping(String conversation, String name) {
+        if (name.equalsIgnoreCase(myName)) {
+            return;
+        }
+        Conversation c = find(conversation);
+        if (c != null) {
+            typing.computeIfAbsent(key(c.id), k -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER))
+                    .put(name, System.currentTimeMillis());
+            updateTyping();
+        }
     }
 
     void showNote(String conversation, String text) {
@@ -354,6 +415,7 @@ final class ChatScreen extends JPanel {
     void showDisconnected() {
         connected = false;
         online.clear();
+        typing.clear();
         privateButton.setEnabled(false);
         groupButton.setEnabled(false);
         joinButton.setEnabled(false);
@@ -385,6 +447,7 @@ final class ChatScreen extends JPanel {
         sendButton.setEnabled(canType);
         chatListView.repaint();
         updateHeader();
+        updateTyping();
         if (canType) {
             messageField.requestFocusInWindow();
         }
@@ -412,6 +475,31 @@ final class ChatScreen extends JPanel {
         }
         subtitleLabel.setToolTipText(group || current == null ? null
                 : "Check that your friend sees the same safety code. If it matches, nobody else can read this chat.");
+    }
+
+    private void stoppedTyping(Conversation c, String name) {
+        Map<String, Long> people = typing.get(key(c.id));
+        if (people != null) {
+            people.remove(name);
+            updateTyping();
+        }
+    }
+
+    /** Forgets anyone who went quiet, then shows who is typing in the open chat. */
+    private void updateTyping() {
+        long now = System.currentTimeMillis();
+        typing.values().forEach(people -> people.values().removeIf(time -> now - time > SHOW_TYPING_FOR_MS));
+        typing.values().removeIf(Map::isEmpty);
+
+        List<String> names = current == null ? List.of()
+                : new ArrayList<>(typing.getOrDefault(key(current.id), Map.of()).keySet());
+        String text = switch (names.size()) {
+            case 0 -> " ";
+            case 1 -> names.get(0) + " is typing...";
+            case 2 -> names.get(0) + " and " + names.get(1) + " are typing...";
+            default -> "Several people are typing...";
+        };
+        typingLabel.setText(text);
     }
 
     private String memberSummary(List<String> members) {

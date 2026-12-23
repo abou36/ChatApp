@@ -15,12 +15,14 @@ import java.util.concurrent.BlockingQueue;
 final class ClientConnection {
     private static final int LOGIN_TIMEOUT_MS = 10_000;
     private static final int MAX_WAITING_LINES = 500;
+    private static final long TYPING_GAP_MS = 1000;
 
     private final Socket socket;
     private final ChatHub hub;
     // Lines waiting to be sent. A slow connection only fills its own queue, it can't freeze the others.
     private final BlockingQueue<String> outbox = new ArrayBlockingQueue<>(MAX_WAITING_LINES);
     private volatile String name;
+    private long lastTyping; // when this window last sent TYPING
 
     ClientConnection(Socket socket, ChatHub hub) {
         this.socket = socket;
@@ -84,8 +86,22 @@ final class ClientConnection {
             case "CREATE_GROUP" -> { if (p.length == 4) hub.createGroup(this, p[1], p[2], p[3]); }
             case "JOIN_GROUP" -> { if (p.length == 4) hub.joinGroup(this, p[1], p[2], p[3]); }
             case "LEAVE_GROUP" -> { if (p.length == 2) hub.leaveGroup(this, p[1]); }
+            case "TYPING" -> { if (p.length == 2 && typingAllowed()) hub.typing(this, p[1]); }
             default -> { } // ignore anything we don't know
         }
+    }
+
+    /**
+     * Allows one TYPING per second. A normal app sends one every few seconds, so anything
+     * faster is a broken or hostile client trying to flood everyone. Extra ones are dropped.
+     */
+    private boolean typingAllowed() {
+        long now = System.currentTimeMillis();
+        if (now - lastTyping < TYPING_GAP_MS) {
+            return false;
+        }
+        lastTyping = now;
+        return true;
     }
 
     String name() {

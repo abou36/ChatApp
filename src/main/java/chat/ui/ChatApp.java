@@ -140,6 +140,15 @@ public final class ChatApp extends JFrame implements ChatListener, ChatScreen.Ac
     }
 
     @Override
+    public void typing(String conversation) {
+        try {
+            client.sendTyping(conversation);
+        } catch (IOException e) {
+            // Not worth bothering anyone about. If the connection is gone, onDisconnected says so.
+        }
+    }
+
+    @Override
     public String safetyCode(String name) {
         return client == null ? null : client.safetyCode(name);
     }
@@ -205,6 +214,11 @@ public final class ChatApp extends JFrame implements ChatListener, ChatScreen.Ac
     public void onUnreadable(String conversation, String sender) {
         SwingUtilities.invokeLater(() ->
                 chatScreen.showWarning(conversation, "Couldn't decrypt a message from " + sender + "."));
+    }
+
+    @Override
+    public void onTyping(String conversation, String name) {
+        SwingUtilities.invokeLater(() -> chatScreen.showTyping(conversation, name));
     }
 
     @Override

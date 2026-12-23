@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
  *   CREATE_GROUP encryptedName joinToken encryptedSecret
  *   JOIN_GROUP groupId joinToken encryptedSecret
  *   LEAVE_GROUP groupId
+ *   TYPING @name   or   TYPING #groupId        you are typing in that chat
  *
  * Server -> client:
  *   GROUP groupId encryptedName encryptedSecret    a group you are in
@@ -30,6 +31,7 @@ import java.nio.charset.StandardCharsets;
  *   KEY name publicKey   or   NOKEY name
  *   DM from to otherPersonsPublicKey encryptedText
  *   GMSG groupId from encryptedText
+ *   TYPING @name name   or   TYPING #groupId name   someone is typing
  *   NOTE @name text   or   NOTE #groupId text      a notice about one conversation
  *   ERROR reason
  */

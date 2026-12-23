@@ -157,6 +157,20 @@ public final class ChatClient implements AutoCloseable {
         writeLine("GMSG " + groupId + " " + new CryptoBox(code.key()).encrypt(groupContext(groupId, name), text));
     }
 
+    /**
+     * Tells the others in a conversation that you are typing ("@name" or "#groupId").
+     * Only says that you type, never what. The window decides how often to call this.
+     */
+    public void sendTyping(String conversation) throws IOException {
+        String target = conversation.substring(1);
+        boolean valid = conversation.startsWith("@") ? Protocol.isName(target)
+                : conversation.startsWith("#") && GroupCode.isValidId(target);
+        if (!valid) {
+            throw new IOException("Unknown conversation");
+        }
+        writeLine("TYPING " + conversation);
+    }
+
     /** The code to compare with someone in person, or null if we don't have their key yet. */
     public String safetyCode(String other) {
         String theirKey = publicKeys.get(lower(other));
@@ -183,6 +197,7 @@ public final class ChatClient implements AutoCloseable {
                 case "NOKEY" -> listener.onKey(p[1], false);
                 case "DM" -> receivePrivate(p, listener);
                 case "GMSG" -> receiveGroupMessage(p, listener);
+                case "TYPING" -> listener.onTyping(p[1], p[2]);
                 case "NOTE" -> {
                     String[] note = line.split(" ", 3);
                     listener.onNote(note[1], note.length > 2 ? note[2] : "");

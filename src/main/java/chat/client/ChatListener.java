@@ -17,4 +17,6 @@ public interface ChatListener {
     void onNote(String conversation, String text);
     void onError(String text);
     void onDisconnected();
+    /** Someone is typing in this conversation. Called again every few seconds while they keep typing. */
+    void onTyping(String conversation, String name);
 }
